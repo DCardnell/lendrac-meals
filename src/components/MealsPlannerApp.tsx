@@ -151,6 +151,23 @@ export function MealsPlannerApp({
 }: Props) {
   const [activeTab, setActiveTab] = useState<'vote' | 'plan' | 'staples' | 'shop'>('vote')
   const [isPending, startTransition] = useTransition()
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const runAction = (action: () => Promise<unknown>, onSuccess?: () => void) => {
+    setActionError(null)
+    startTransition(async () => {
+      try {
+        await action()
+        onSuccess?.()
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Something went wrong while saving. Please try again.'
+        setActionError(message)
+      }
+    })
+  }
 
   // Household member identity (stored in localStorage for frictionless phone voting)
   const [currentMemberName, setCurrentMemberName] = useState<string>('')
@@ -191,25 +208,36 @@ export function MealsPlannerApp({
   const [shopListFilterStore, setShopListFilterStore] = useState<'ALL' | 'SPLIT_A' | 'SPLIT_B'>('ALL')
   const [showStoreConfig, setShowStoreConfig] = useState(false)
 
-  // Load saved member name on mount
+  // Load saved member name on mount (safe against storage access errors)
   useEffect(() => {
-    const saved = window.localStorage.getItem('lendrac_meals_member_name')
-    if (saved && saved.trim()) {
-      setCurrentMemberName(saved.trim())
-    } else {
+    try {
+      const saved = window.localStorage.getItem('lendrac_meals_member_name')
+      if (saved && saved.trim()) {
+        setCurrentMemberName(saved.trim())
+      } else {
+        setShowNameModal(true)
+      }
+    } catch {
       setShowNameModal(true)
     }
   }, [])
+
+  // Reset card swipe cursor whenever active voting filters change
+  useEffect(() => {
+    setCardCursorIndex(0)
+  }, [searchQuery, categoryFilter, voteScope])
 
   const handleSelectMemberName = (name: string) => {
     const clean = name.trim()
     if (!clean) return
     setCurrentMemberName(clean)
-    window.localStorage.setItem('lendrac_meals_member_name', clean)
+    try {
+      window.localStorage.setItem('lendrac_meals_member_name', clean)
+    } catch {
+      // Ignore storage write failures (e.g. private browsing / restricted storage)
+    }
     setShowNameModal(false)
-    startTransition(async () => {
-      await getOrCreateMember(clean)
-    })
+    runAction(() => getOrCreateMember(clean))
   }
 
   // Categories list
@@ -326,6 +354,13 @@ export function MealsPlannerApp({
     })
   }, [initialShoppingItems, initialSettings])
 
+  // Auto-reset split-store filter back to ALL whenever no split combo is available
+  useEffect(() => {
+    if (!basketComparison.bestSplitCombo && shopListFilterStore !== 'ALL') {
+      setShopListFilterStore('ALL')
+    }
+  }, [basketComparison.bestSplitCombo, shopListFilterStore])
+
   // Group shopping items by aisle
   const groupedShoppingItems = useMemo(() => {
     const splitAIds = new Set(
@@ -358,9 +393,24 @@ export function MealsPlannerApp({
       setShowNameModal(true)
       return
     }
-    startTransition(async () => {
-      await castMealVote(mealId, currentMemberName, choice)
-    })
+    runAction(() => castMealVote(mealId, currentMemberName, choice))
+  }
+
+  const handleClearVote = (mealId: string) => {
+    if (!currentMemberName) {
+      setShowNameModal(true)
+      return
+    }
+    runAction(() => clearMemberVote(mealId, currentMemberName))
+  }
+
+  const handleShuffleDeck = () => {
+    const safeBatch = Math.max(10, Math.min(100, Math.round(deckBatchInput || 30)))
+    setDeckBatchInput(safeBatch)
+    runAction(
+      () => randomizeWeeklyVotingDeck(safeBatch, false),
+      () => setCardCursorIndex(0)
+    )
   }
 
   const handleToggleStore = (storeId: SupermarketId) => {
@@ -370,23 +420,23 @@ export function MealsPlannerApp({
       : [...current, storeId]
     if (next.length === 0) return
 
-    startTransition(async () => {
-      await updateSupermarketPreferences({
+    runAction(() =>
+      updateSupermarketPreferences({
         ...initialSettings,
         activeSupermarkets: next,
       })
-    })
+    )
   }
 
   const handleToggleLoyalty = (
     key: 'hasTescoClubcard' | 'hasSainsburysNectar' | 'hasMorrisonsMore' | 'hasLidlPlus'
   ) => {
-    startTransition(async () => {
-      await updateSupermarketPreferences({
+    runAction(() =>
+      updateSupermarketPreferences({
         ...initialSettings,
         [key]: !initialSettings[key],
       })
-    })
+    )
   }
 
   const currentCardMeal =
@@ -428,6 +478,20 @@ export function MealsPlannerApp({
           </button>
         </div>
       </header>
+
+      {actionError && (
+        <div className={styles.errorBanner} role="alert">
+          <span>⚠️ {actionError}</span>
+          <button
+            type="button"
+            className={styles.errorDismissBtn}
+            onClick={() => setActionError(null)}
+            aria-label="Dismiss error"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* DESKTOP & MOBILE NAVIGATION TABS */}
       <nav className={styles.navBar}>
@@ -515,22 +579,18 @@ export function MealsPlannerApp({
                   <input
                     type="number"
                     min={10}
-                    max={80}
+                    max={100}
                     value={deckBatchInput}
                     onChange={(e) => setDeckBatchInput(Number(e.target.value) || 30)}
                     className={styles.batchNumberInput}
                     title="Number of random meals to draw"
+                    disabled={isPending}
                   />
                   <button
                     type="button"
                     className={styles.actionBtnOrange}
                     disabled={isPending}
-                    onClick={() => {
-                      startTransition(async () => {
-                        await randomizeWeeklyVotingDeck(deckBatchInput, false)
-                        setCardCursorIndex(0)
-                      })
-                    }}
+                    onClick={handleShuffleDeck}
                   >
                     🔀 Shuffle {deckBatchInput} New Options
                   </button>
@@ -696,11 +756,8 @@ export function MealsPlannerApp({
                     <button
                       type="button"
                       className={styles.actionBtnOrange}
-                      onClick={() => {
-                        startTransition(async () => {
-                          await randomizeWeeklyVotingDeck(deckBatchInput, false)
-                        })
-                      }}
+                      disabled={isPending}
+                      onClick={handleShuffleDeck}
                     >
                       🔀 Draw {deckBatchInput} Fresh Random Meals
                     </button>
@@ -775,9 +832,10 @@ export function MealsPlannerApp({
                         className={`${styles.compactVoteBtn} ${
                           myVote?.choice === 'YES' ? styles.compactVoteYesActive : ''
                         }`}
+                        disabled={isPending}
                         onClick={() =>
                           myVote?.choice === 'YES'
-                            ? startTransition(() => clearMemberVote(meal.id, currentMemberName))
+                            ? handleClearVote(meal.id)
                             : handleVote(meal.id, 'YES')
                         }
                       >
@@ -788,9 +846,10 @@ export function MealsPlannerApp({
                         className={`${styles.compactVoteBtn} ${
                           myVote?.choice === 'NOT_THIS_WEEK' ? styles.compactVoteLaterActive : ''
                         }`}
+                        disabled={isPending}
                         onClick={() =>
                           myVote?.choice === 'NOT_THIS_WEEK'
-                            ? startTransition(() => clearMemberVote(meal.id, currentMemberName))
+                            ? handleClearVote(meal.id)
                             : handleVote(meal.id, 'NOT_THIS_WEEK')
                         }
                       >
@@ -801,9 +860,10 @@ export function MealsPlannerApp({
                         className={`${styles.compactVoteBtn} ${
                           myVote?.choice === 'NO' ? styles.compactVoteNoActive : ''
                         }`}
+                        disabled={isPending}
                         onClick={() =>
                           myVote?.choice === 'NO'
-                            ? startTransition(() => clearMemberVote(meal.id, currentMemberName))
+                            ? handleClearVote(meal.id)
                             : handleVote(meal.id, 'NO')
                         }
                       >
@@ -866,11 +926,10 @@ export function MealsPlannerApp({
                             Day:{' '}
                             <select
                               value={m.plannedDay || 'Any'}
+                              disabled={isPending}
                               onChange={(e) => {
                                 const val = e.target.value === 'Any' ? null : e.target.value
-                                startTransition(() =>
-                                  updateMealSchedule(m.id, val, m.portionScale)
-                                )
+                                runAction(() => updateMealSchedule(m.id, val, m.portionScale))
                               }}
                               className={styles.miniSelect}
                             >
@@ -885,8 +944,9 @@ export function MealsPlannerApp({
                             Portions:{' '}
                             <select
                               value={String(m.portionScale)}
+                              disabled={isPending}
                               onChange={(e) => {
-                                startTransition(() =>
+                                runAction(() =>
                                   updateMealSchedule(
                                     m.id,
                                     m.plannedDay,
@@ -908,9 +968,8 @@ export function MealsPlannerApp({
                     <button
                       type="button"
                       className={styles.removeMealBtn}
-                      onClick={() =>
-                        startTransition(() => toggleMealSelectedForWeek(m.id, false))
-                      }
+                      disabled={isPending}
+                      onClick={() => runAction(() => toggleMealSelectedForWeek(m.id, false))}
                     >
                       Remove
                     </button>
@@ -1012,9 +1071,7 @@ export function MealsPlannerApp({
                     }
                     disabled={isPending}
                     onClick={() =>
-                      startTransition(() =>
-                        toggleMealSelectedForWeek(meal.id, !meal.selectedForWeek)
-                      )
+                      runAction(() => toggleMealSelectedForWeek(meal.id, !meal.selectedForWeek))
                     }
                   >
                     {meal.selectedForWeek
@@ -1048,7 +1105,8 @@ export function MealsPlannerApp({
               <button
                 type="button"
                 className={styles.actionBtnCyan}
-                onClick={() => startTransition(() => resetWeeklyStaplesToDefault())}
+                disabled={isPending}
+                onClick={() => runAction(() => resetWeeklyStaplesToDefault())}
               >
                 🔄 Reset Weekly Auto-Staples
               </button>
@@ -1060,17 +1118,20 @@ export function MealsPlannerApp({
               onSubmit={(e) => {
                 e.preventDefault()
                 if (!newStapleName.trim()) return
-                startTransition(async () => {
-                  await addCustomStaple({
-                    name: newStapleName,
-                    aisle: newStapleAisle,
-                    productId: newStapleProductId || undefined,
-                    quantityPacks: 1,
-                    autoNeedWeekly: true,
-                  })
-                  setNewStapleName('')
-                  setNewStapleProductId('')
-                })
+                runAction(
+                  () =>
+                    addCustomStaple({
+                      name: newStapleName,
+                      aisle: newStapleAisle,
+                      productId: newStapleProductId || undefined,
+                      quantityPacks: 1,
+                      autoNeedWeekly: true,
+                    }),
+                  () => {
+                    setNewStapleName('')
+                    setNewStapleProductId('')
+                  }
+                )
               }}
             >
               <input
@@ -1101,7 +1162,7 @@ export function MealsPlannerApp({
                   </option>
                 ))}
               </select>
-              <button type="submit" className={styles.actionBtnOrange}>
+              <button type="submit" className={styles.actionBtnOrange} disabled={isPending}>
                 ➕ Add Staple
               </button>
             </form>
@@ -1146,8 +1207,9 @@ export function MealsPlannerApp({
                     <div className={styles.stapleQtyStepper}>
                       <button
                         type="button"
+                        disabled={isPending}
                         onClick={() =>
-                          startTransition(() =>
+                          runAction(() =>
                             updateStapleStatus(
                               staple.id,
                               staple.status,
@@ -1161,8 +1223,9 @@ export function MealsPlannerApp({
                       <span>{staple.quantityPacks}</span>
                       <button
                         type="button"
+                        disabled={isPending}
                         onClick={() =>
-                          startTransition(() =>
+                          runAction(() =>
                             updateStapleStatus(staple.id, staple.status, staple.quantityPacks + 1)
                           )
                         }
@@ -1175,45 +1238,41 @@ export function MealsPlannerApp({
                   <div className={styles.stapleStatusButtons}>
                     <button
                       type="button"
+                      disabled={isPending}
                       className={`${styles.statusBtn} ${
                         staple.status === 'OUT' ? styles.statusBtnOutActive : ''
                       }`}
-                      onClick={() =>
-                        startTransition(() => updateStapleStatus(staple.id, 'OUT'))
-                      }
+                      onClick={() => runAction(() => updateStapleStatus(staple.id, 'OUT'))}
                     >
                       🔴 Ran Out
                     </button>
                     <button
                       type="button"
+                      disabled={isPending}
                       className={`${styles.statusBtn} ${
                         staple.status === 'LOW' ? styles.statusBtnLowActive : ''
                       }`}
-                      onClick={() =>
-                        startTransition(() => updateStapleStatus(staple.id, 'LOW'))
-                      }
+                      onClick={() => runAction(() => updateStapleStatus(staple.id, 'LOW'))}
                     >
                       🟡 Running Low
                     </button>
                     <button
                       type="button"
+                      disabled={isPending}
                       className={`${styles.statusBtn} ${
                         staple.status === 'NEEDED' ? styles.statusBtnNeededActive : ''
                       }`}
-                      onClick={() =>
-                        startTransition(() => updateStapleStatus(staple.id, 'NEEDED'))
-                      }
+                      onClick={() => runAction(() => updateStapleStatus(staple.id, 'NEEDED'))}
                     >
                       🔵 Need This Wk
                     </button>
                     <button
                       type="button"
+                      disabled={isPending}
                       className={`${styles.statusBtn} ${
                         staple.status === 'IN_STOCK' ? styles.statusBtnStockActive : ''
                       }`}
-                      onClick={() =>
-                        startTransition(() => updateStapleStatus(staple.id, 'IN_STOCK'))
-                      }
+                      onClick={() => runAction(() => updateStapleStatus(staple.id, 'IN_STOCK'))}
                     >
                       🟢 Have Plenty
                     </button>
@@ -1224,8 +1283,9 @@ export function MealsPlannerApp({
                       <input
                         type="checkbox"
                         checked={staple.autoNeedWeekly}
+                        disabled={isPending}
                         onChange={(e) =>
-                          startTransition(() =>
+                          runAction(() =>
                             toggleStapleAutoWeekly(staple.id, e.target.checked)
                           )
                         }
@@ -1269,12 +1329,17 @@ export function MealsPlannerApp({
                 <button
                   type="button"
                   className={styles.actionBtnCyan}
-                  onClick={() => startTransition(() => generateShoppingListNow())}
+                  disabled={isPending}
+                  onClick={() => runAction(() => generateShoppingListNow())}
                 >
                   🔄 Sync Meals + Staples
                 </button>
               </div>
             </div>
+
+            <p className={styles.estimateNote}>
+              ℹ️ Prices shown are curated UK supermarket estimates (pack-size &amp; loyalty adjusted). Live store price feeds are coming in a future update.
+            </p>
 
             {/* Collapsible Supermarket & Loyalty Selector */}
             {showStoreConfig && (
@@ -1286,6 +1351,7 @@ export function MealsPlannerApp({
                       <button
                         key={s.id}
                         type="button"
+                        disabled={isPending}
                         className={`${styles.storeTogglePill} ${
                           enabled ? styles.storeTogglePillActive : ''
                         }`}
@@ -1308,6 +1374,7 @@ export function MealsPlannerApp({
                     <input
                       type="checkbox"
                       checked={initialSettings.hasTescoClubcard}
+                      disabled={isPending}
                       onChange={() => handleToggleLoyalty('hasTescoClubcard')}
                     />
                     <span>Tesco Clubcard</span>
@@ -1316,6 +1383,7 @@ export function MealsPlannerApp({
                     <input
                       type="checkbox"
                       checked={initialSettings.hasSainsburysNectar}
+                      disabled={isPending}
                       onChange={() => handleToggleLoyalty('hasSainsburysNectar')}
                     />
                     <span>Sainsbury’s Nectar</span>
@@ -1324,6 +1392,7 @@ export function MealsPlannerApp({
                     <input
                       type="checkbox"
                       checked={initialSettings.hasMorrisonsMore}
+                      disabled={isPending}
                       onChange={() => handleToggleLoyalty('hasMorrisonsMore')}
                     />
                     <span>Morrisons More</span>
@@ -1332,6 +1401,7 @@ export function MealsPlannerApp({
                     <input
                       type="checkbox"
                       checked={initialSettings.hasLidlPlus}
+                      disabled={isPending}
                       onChange={() => handleToggleLoyalty('hasLidlPlus')}
                     />
                     <span>Lidl Plus</span>
@@ -1353,9 +1423,9 @@ export function MealsPlannerApp({
                   </div>
                   {basketComparison.bestSingleStore.missingItemCount > 0 ? (
                     <p className={styles.missingWarning}>
-                      ⚠️ Note: {basketComparison.bestSingleStore.missingItemCount} specialty item(s)
-                      ({basketComparison.bestSingleStore.missingItemNames.join(', ')}) may need a
-                      substitute or top-up at a larger supermarket.
+                      ⚠️ {basketComparison.bestSingleStore.missingItemCount} unstocked item(s)
+                      excluded from total ({basketComparison.bestSingleStore.missingItemNames.join(', ')}) —
+                      needs a substitute or second supermarket.
                     </p>
                   ) : (
                     <p className={styles.winnerNote}>
@@ -1381,17 +1451,25 @@ export function MealsPlannerApp({
                         £{basketComparison.bestSplitCombo.combinedTotal.toFixed(2)}
                       </span>
                     </div>
-                    <p className={styles.winnerNote}>
-                      Saves{' '}
-                      <strong>
-                        £{basketComparison.bestSplitCombo.savingsVsBestSingle.toFixed(2)}
-                      </strong>{' '}
-                      vs. cheapest single shop (
-                      {basketComparison.bestSplitCombo.storeAItems.length} items at{' '}
-                      {basketComparison.bestSplitCombo.storeAName} ·{' '}
-                      {basketComparison.bestSplitCombo.storeBItems.length} items at{' '}
-                      {basketComparison.bestSplitCombo.storeBName}).
-                    </p>
+                    {basketComparison.bestSplitCombo.missingItemCount > 0 ? (
+                      <p className={styles.missingWarning}>
+                        ⚠️ {basketComparison.bestSplitCombo.missingItemCount} item(s) not stocked at
+                        either store ({basketComparison.bestSplitCombo.missingItemNames.join(', ')}) —
+                        excluded from total.
+                      </p>
+                    ) : (
+                      <p className={styles.winnerNote}>
+                        Saves{' '}
+                        <strong>
+                          £{basketComparison.bestSplitCombo.savingsVsBestSingle.toFixed(2)}
+                        </strong>{' '}
+                        vs. cheapest single shop (
+                        {basketComparison.bestSplitCombo.storeAItems.length} items at{' '}
+                        {basketComparison.bestSplitCombo.storeAName} ·{' '}
+                        {basketComparison.bestSplitCombo.storeBItems.length} items at{' '}
+                        {basketComparison.bestSplitCombo.storeBName}).
+                      </p>
+                    )}
                     <div className={styles.splitFilterBtns}>
                       <button
                         type="button"
@@ -1432,8 +1510,10 @@ export function MealsPlannerApp({
             {basketComparison.singleStoreRankings.length > 0 && (
               <div className={styles.storeLeaderboard}>
                 {basketComparison.singleStoreRankings.map((rank, idx) => {
-                  const cheapestCost = basketComparison.singleStoreRankings[0].totalCost
-                  const diff = rank.totalCost - cheapestCost
+                  const topRank = basketComparison.singleStoreRankings[0]
+                  const diff = rank.totalCost - topRank.totalCost
+                  const canCompareDiff =
+                    diff > 0 && rank.missingItemCount === topRank.missingItemCount
                   return (
                     <div key={rank.storeId} className={styles.leaderboardRow}>
                       <div className={styles.leaderboardStore}>
@@ -1449,13 +1529,16 @@ export function MealsPlannerApp({
                           </span>
                         )}
                         {rank.missingItemCount > 0 && (
-                          <span className={styles.unstockedTag}>
-                            {rank.missingItemCount} specialty item(s) substituted
+                          <span
+                            className={styles.unstockedTag}
+                            title={`Unstocked: ${rank.missingItemNames.join(', ')}`}
+                          >
+                            ⚠️ {rank.missingItemCount} unstocked (excluded)
                           </span>
                         )}
                       </div>
                       <div className={styles.leaderboardPriceGroup}>
-                        {diff > 0 && (
+                        {canCompareDiff && (
                           <span className={styles.diffLabel}>+£{diff.toFixed(2)}</span>
                         )}
                         <strong className={styles.leaderboardTotal}>
@@ -1475,10 +1558,10 @@ export function MealsPlannerApp({
             onSubmit={(e) => {
               e.preventDefault()
               if (!manualItemName.trim()) return
-              startTransition(async () => {
-                await addManualShoppingItem(manualItemName, manualItemAisle, 1)
-                setManualItemName('')
-              })
+              runAction(
+                () => addManualShoppingItem(manualItemName, manualItemAisle, 1),
+                () => setManualItemName('')
+              )
             }}
           >
             <input
@@ -1498,7 +1581,7 @@ export function MealsPlannerApp({
                 </option>
               ))}
             </select>
-            <button type="submit" className={styles.actionBtnOrange}>
+            <button type="submit" className={styles.actionBtnOrange} disabled={isPending}>
               ➕ Add Item
             </button>
           </form>
@@ -1532,8 +1615,9 @@ export function MealsPlannerApp({
                           <input
                             type="checkbox"
                             checked={item.checked}
+                            disabled={isPending}
                             onChange={(e) =>
-                              startTransition(() =>
+                              runAction(() =>
                                 toggleShoppingItemChecked(item.id, e.target.checked)
                               )
                             }
@@ -1560,18 +1644,16 @@ export function MealsPlannerApp({
                           <div className={styles.stapleQtyStepper}>
                             <button
                               type="button"
-                              onClick={() =>
-                                startTransition(() => adjustShoppingItemPacks(item.id, -1))
-                              }
+                              disabled={isPending}
+                              onClick={() => runAction(() => adjustShoppingItemPacks(item.id, -1))}
                             >
                               -
                             </button>
                             <span>{item.packsNeeded}</span>
                             <button
                               type="button"
-                              onClick={() =>
-                                startTransition(() => adjustShoppingItemPacks(item.id, 1))
-                              }
+                              disabled={isPending}
+                              onClick={() => runAction(() => adjustShoppingItemPacks(item.id, 1))}
                             >
                               +
                             </button>
@@ -1579,11 +1661,12 @@ export function MealsPlannerApp({
 
                           <button
                             type="button"
+                            disabled={isPending}
                             className={`${styles.cupboardBtn} ${
                               item.haveInCupboard ? styles.cupboardBtnActive : ''
                             }`}
                             onClick={() =>
-                              startTransition(() =>
+                              runAction(() =>
                                 toggleShoppingItemCupboard(item.id, !item.haveInCupboard)
                               )
                             }
@@ -1595,10 +1678,9 @@ export function MealsPlannerApp({
                           {item.sourceType === 'MANUAL' && (
                             <button
                               type="button"
+                              disabled={isPending}
                               className={styles.deleteManualBtn}
-                              onClick={() =>
-                                startTransition(() => deleteShoppingItem(item.id))
-                              }
+                              onClick={() => runAction(() => deleteShoppingItem(item.id))}
                             >
                               ✕
                             </button>
@@ -1632,6 +1714,7 @@ export function MealsPlannerApp({
                   <button
                     key={m.id}
                     type="button"
+                    disabled={isPending}
                     className={styles.memberQuickBtn}
                     style={{ borderColor: m.color }}
                     onClick={() => handleSelectMemberName(m.name)}
@@ -1670,7 +1753,7 @@ export function MealsPlannerApp({
                     Cancel
                   </button>
                 )}
-                <button type="submit" className={styles.actionBtnCyan}>
+                <button type="submit" className={styles.actionBtnCyan} disabled={isPending}>
                   Start Voting →
                 </button>
               </div>
@@ -1691,22 +1774,25 @@ export function MealsPlannerApp({
               onSubmit={(e) => {
                 e.preventDefault()
                 if (!newMealTitle.trim()) return
-                startTransition(async () => {
-                  await createCustomHouseholdMeal({
-                    title: newMealTitle,
-                    description: newMealDesc,
-                    cuisine: newMealCuisine,
-                    category: newMealCategory,
-                    prepMinutes: 15,
-                    cookMinutes: 25,
-                    emoji: newMealEmoji,
-                    ingredientProductIds: selectedNewIngs,
-                  })
-                  setNewMealTitle('')
-                  setNewMealDesc('')
-                  setSelectedNewIngs([])
-                  setShowAddMealModal(false)
-                })
+                runAction(
+                  () =>
+                    createCustomHouseholdMeal({
+                      title: newMealTitle,
+                      description: newMealDesc,
+                      cuisine: newMealCuisine,
+                      category: newMealCategory,
+                      prepMinutes: 15,
+                      cookMinutes: 25,
+                      emoji: newMealEmoji,
+                      ingredientProductIds: selectedNewIngs,
+                    }),
+                  () => {
+                    setNewMealTitle('')
+                    setNewMealDesc('')
+                    setSelectedNewIngs([])
+                    setShowAddMealModal(false)
+                  }
+                )
               }}
             >
               <div className={styles.formRow}>
@@ -1801,7 +1887,7 @@ export function MealsPlannerApp({
                 >
                   Cancel
                 </button>
-                <button type="submit" className={styles.actionBtnCyan}>
+                <button type="submit" className={styles.actionBtnCyan} disabled={isPending}>
                   Save Recipe &amp; Select for Week
                 </button>
               </div>

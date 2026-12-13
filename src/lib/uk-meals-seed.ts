@@ -637,6 +637,7 @@ interface ProteinSpec {
   productId: string
   quantity: number
   displayQty: string
+  secondaryIngredients?: MealIngredientSeed[]
   isVeggie?: boolean
   emoji: string
 }
@@ -646,7 +647,17 @@ const PROTEINS: ProteinSpec[] = [
   { key: 'chicken-thigh', label: 'Crispy Chicken Thigh', productId: 'chicken-thighs', quantity: 600, displayQty: '600g', emoji: '🍖' },
   { key: 'beef-mince', label: 'Steak Mince', productId: 'beef-mince-5', quantity: 500, displayQty: '500g', emoji: '🥩' },
   { key: 'pork-sausage', label: 'Cumberland Sausage', productId: 'pork-sausages', quantity: 8, displayQty: '8 sausages', emoji: '🌭' },
-  { key: 'chorizo-chicken', label: 'Chicken & Chorizo', productId: 'chorizo-ring', quantity: 225, displayQty: '225g chorizo + chicken', emoji: '🥘' },
+  {
+    key: 'chorizo-chicken',
+    label: 'Chicken & Chorizo',
+    productId: 'chorizo-ring',
+    quantity: 225,
+    displayQty: '225g chorizo',
+    secondaryIngredients: [
+      { productId: 'chicken-thighs', quantity: 600, displayQuantity: '600g chicken thighs' },
+    ],
+    emoji: '🥘',
+  },
   { key: 'salmon', label: 'Scottish Salmon', productId: 'salmon-fillets', quantity: 4, displayQty: '4 fillets', emoji: '🐟' },
   { key: 'king-prawn', label: 'King Prawn', productId: 'king-prawns', quantity: 360, displayQty: '2 packs prawns', emoji: '🍤' },
   { key: 'pork-loin', label: 'Pork Medallion', productId: 'pork-loin-steaks', quantity: 480, displayQty: '4 medallions', emoji: '🥩' },
@@ -654,10 +665,33 @@ const PROTEINS: ProteinSpec[] = [
   { key: 'turkey-mince', label: 'Lean Turkey', productId: 'turkey-mince', quantity: 500, displayQty: '500g turkey', emoji: '🦃' },
   { key: 'halloumi', label: 'Golden Halloumi', productId: 'halloumi', quantity: 450, displayQty: '2 blocks halloumi', isVeggie: true, emoji: '🧀' },
   { key: 'tofu', label: 'Crispy Smoked Tofu', productId: 'firm-tofu', quantity: 560, displayQty: '2 blocks tofu', isVeggie: true, emoji: '🥢' },
-  { key: 'chickpea-squash', label: 'Roasted Squash & Chickpea', productId: 'chickpeas', quantity: 2, displayQty: '2 tins chickpeas', isVeggie: true, emoji: '🎃' },
-  { key: 'black-bean-avocado', label: 'Smoky Black Bean & Halloumi', productId: 'black-beans', quantity: 2, displayQty: '2 tins black beans', isVeggie: true, emoji: '🫘' },
+  {
+    key: 'chickpea-squash',
+    label: 'Roasted Squash & Chickpea',
+    productId: 'chickpeas',
+    quantity: 2,
+    displayQty: '2 tins chickpeas',
+    secondaryIngredients: [
+      { productId: 'butternut-squash', quantity: 1, displayQuantity: '1 butternut squash' },
+    ],
+    isVeggie: true,
+    emoji: '🎃',
+  },
+  {
+    key: 'black-bean-avocado',
+    label: 'Smoky Black Bean & Halloumi',
+    productId: 'black-beans',
+    quantity: 2,
+    displayQty: '2 tins black beans',
+    secondaryIngredients: [
+      { productId: 'halloumi', quantity: 225, displayQuantity: '225g halloumi' },
+    ],
+    isVeggie: true,
+    emoji: '🫘',
+  },
   { key: 'sirloin-steak', label: 'Seared Sirloin Steak', productId: 'sirloin-steak', quantity: 450, displayQty: '2 sirloin steaks', emoji: '🥩' },
   { key: 'cod-loin', label: 'Flaky Cod Loin', productId: 'cod-fillets', quantity: 4, displayQty: '4 cod fillets', emoji: '🐟' },
+  { key: 'mushrooms', label: 'Garlic Chestnut Mushroom', productId: 'mushrooms', quantity: 300, displayQty: '300g chestnut mushrooms', isVeggie: true, emoji: '🍄' },
 ]
 
 interface DishArchetype {
@@ -1041,7 +1075,7 @@ const DISH_ARCHETYPES: DishArchetype[] = [
     prepMinutes: 8,
     cookMinutes: 15,
     tags: ['20 Min', 'One-Pan', 'Midweek Hero'],
-    allowedProteins: ['pork-sausage', 'chorizo-chicken', 'chicken-breast', 'salmon', 'king-prawn', 'halloumi', 'mushrooms' as any].filter(Boolean),
+    allowedProteins: ['pork-sausage', 'chorizo-chicken', 'chicken-breast', 'salmon', 'king-prawn', 'halloumi', 'mushrooms'],
     extraIngredients: [
       { productId: 'fresh-gnocchi', quantity: 500, displayQuantity: '500g pack' },
       { productId: 'cream-cheese', quantity: 200, displayQuantity: '200g tub' },
@@ -1270,12 +1304,12 @@ export function generateFullUKMealLibrary(): MealSeed[] {
         quantity: protein.quantity,
         displayQuantity: protein.displayQty,
       })
-      if (protein.key === 'chorizo-chicken') {
-        ingMap.set('chicken-thighs', {
-          productId: 'chicken-thighs',
-          quantity: 600,
-          displayQuantity: '600g chicken thighs',
-        })
+      if (protein.secondaryIngredients) {
+        for (const sec of protein.secondaryIngredients) {
+          if (!ingMap.has(sec.productId)) {
+            ingMap.set(sec.productId, sec)
+          }
+        }
       }
 
       for (const extra of arch.extraIngredients) {
