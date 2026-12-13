@@ -6,16 +6,18 @@
     "dev": "next dev -p 3001",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
+    "lint": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/lib/price-optimizer.test.ts",
     "db:seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.14.0",
-    "lucide-react": "^0.378.0",
-    "next": "14.2.3",
+    "next": "14.2.35",
     "prisma": "^5.14.0",
     "react": "^18",
-    "react-dom": "^18"
+    "react-dom": "^18",
+    "zod": "3.24.2"
   },
   "devDependencies": {
     "@types/node": "^20",

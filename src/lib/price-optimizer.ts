@@ -52,6 +52,8 @@ export interface SplitStoreResult {
   combinedTotal: number
   savingsVsBestSingle: number
   isWorthSecondStop: boolean
+  missingItemCount: number
+  missingItemNames: string[]
   storeAItems: {
     itemId: string
     name: string
@@ -94,6 +96,10 @@ function getEffectiveStorePrice(
 
   const entry = prices[storeId]
   const stocked = entry.stocked !== false
+  if (!stocked) {
+    return { price: 0, basePrice: 0, usedLoyalty: false, stocked: false }
+  }
+
   const basePrice = entry.base
 
   let useLoyalty = false
@@ -105,7 +111,7 @@ function getEffectiveStorePrice(
   }
 
   const effective = useLoyalty && entry.loyalty !== undefined ? entry.loyalty : basePrice
-  return { price: effective, basePrice, usedLoyalty: useLoyalty, stocked }
+  return { price: effective, basePrice, usedLoyalty: useLoyalty, stocked: true }
 }
 
 export function calculateUKBasketOptimization(
@@ -130,7 +136,7 @@ export function calculateUKBasketOptimization(
     let priceMap: StorePriceMap | null = null
     if (item.storePricesJson) {
       try {
-        priceMap = JSON.parse(item.storePricesJson)
+        priceMap = JSON.parse(item.storePricesJson) as StorePriceMap
       } catch {
         priceMap = null
       }
@@ -151,14 +157,26 @@ export function calculateUKBasketOptimization(
         store.id,
         settings
       )
+
+      if (!stocked) {
+        missingItemNames.push(item.name)
+        itemBreakdown.push({
+          itemId: item.id,
+          name: item.name,
+          packs: item.packsNeeded,
+          unitPrice: 0,
+          lineTotal: 0,
+          usedLoyalty: false,
+          stocked: false,
+        })
+        continue
+      }
+
       const lineTotal = Math.round(price * item.packsNeeded * 100) / 100
       const baseLineTotal = Math.round(basePrice * item.packsNeeded * 100) / 100
 
       totalCost += lineTotal
       baseWithoutLoyaltyCost += baseLineTotal
-      if (!stocked) {
-        missingItemNames.push(item.name)
-      }
 
       itemBreakdown.push({
         itemId: item.id,
@@ -167,7 +185,7 @@ export function calculateUKBasketOptimization(
         unitPrice: price,
         lineTotal,
         usedLoyalty,
-        stocked,
+        stocked: true,
       })
     }
 
@@ -189,9 +207,10 @@ export function calculateUKBasketOptimization(
     }
   })
 
-  // Sort single stores: prefer stores that stock everything (or fewer missing), then lowest total cost
-  singleResults.sort((a, b) => a.totalCost - b.totalCost)
+  // Sort single stores: complete-stock stores ALWAYS rank ahead of stores missing items, then lowest cost
+  singleResults.sort((a, b) => a.missingItemCount - b.missingItemCount || a.totalCost - b.totalCost)
   const bestSingleStore = singleResults[0] || null
+  const bestCompleteSingleStore = singleResults.find((r) => r.missingItemCount === 0) || null
 
   // 2. Evaluate all 2-Store Split Combinations (Store A + Store B)
   const splitCombos: SplitStoreResult[] = []
@@ -201,12 +220,18 @@ export function calculateUKBasketOptimization(
       const storeB = activeStores[j]
 
       let combinedTotal = 0
+      const missingItemNames: string[] = []
       const storeAItems: SplitStoreResult['storeAItems'] = []
       const storeBItems: SplitStoreResult['storeBItems'] = []
 
       for (const { item, priceMap } of parsedItems) {
         const evalA = getEffectiveStorePrice(priceMap, storeA.id, settings)
         const evalB = getEffectiveStorePrice(priceMap, storeB.id, settings)
+
+        if (!evalA.stocked && !evalB.stocked) {
+          missingItemNames.push(item.name)
+          continue
+        }
 
         const costA = Math.round(evalA.price * item.packsNeeded * 100) / 100
         const costB = Math.round(evalB.price * item.packsNeeded * 100) / 100
@@ -221,7 +246,7 @@ export function calculateUKBasketOptimization(
             packs: item.packsNeeded,
             unitLabel: item.unitLabel,
             lineTotal: costB,
-            savedVsOther: Math.max(0, Math.round((costA - costB) * 100) / 100),
+            savedVsOther: 0,
             reason: 'only-stocked-here',
           })
         } else if (evalA.stocked && !evalB.stocked) {
@@ -233,7 +258,7 @@ export function calculateUKBasketOptimization(
             packs: item.packsNeeded,
             unitLabel: item.unitLabel,
             lineTotal: costA,
-            savedVsOther: Math.max(0, Math.round((costB - costA) * 100) / 100),
+            savedVsOther: 0,
           })
         } else if (costA <= costB) {
           combinedTotal += costA
@@ -262,8 +287,10 @@ export function calculateUKBasketOptimization(
       }
 
       combinedTotal = Math.round(combinedTotal * 100) / 100
-      const savingsVsBestSingle = bestSingleStore
-        ? Math.max(0, Math.round((bestSingleStore.totalCost - combinedTotal) * 100) / 100)
+      const missingItemCount = missingItemNames.length
+      const isComparable = missingItemCount === 0 && bestCompleteSingleStore !== null
+      const savingsVsBestSingle = isComparable
+        ? Math.max(0, Math.round((bestCompleteSingleStore.totalCost - combinedTotal) * 100) / 100)
         : 0
 
       if (storeAItems.length > 0 && storeBItems.length > 0) {
@@ -276,7 +303,10 @@ export function calculateUKBasketOptimization(
           storeBColor: storeB.color,
           combinedTotal,
           savingsVsBestSingle,
-          isWorthSecondStop: savingsVsBestSingle >= settings.splitShopMinSavingsGbp,
+          isWorthSecondStop:
+            isComparable && savingsVsBestSingle >= settings.splitShopMinSavingsGbp,
+          missingItemCount,
+          missingItemNames,
           storeAItems,
           storeBItems,
         })
@@ -284,7 +314,9 @@ export function calculateUKBasketOptimization(
     }
   }
 
-  splitCombos.sort((a, b) => a.combinedTotal - b.combinedTotal)
+  splitCombos.sort(
+    (a, b) => a.missingItemCount - b.missingItemCount || a.combinedTotal - b.combinedTotal
+  )
 
   return {
     activeItemCount: activeItems.length,

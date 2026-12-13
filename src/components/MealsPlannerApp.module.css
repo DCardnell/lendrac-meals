@@ -4,6 +4,42 @@
   padding: 1rem 1.25rem 3rem;
 }
 
+.shell button:disabled,
+.shell select:disabled,
+.shell input:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.errorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  background: rgba(255, 46, 147, 0.16);
+  border: 1px solid var(--neon-pink);
+  border-left: 4px solid var(--neon-pink);
+  color: var(--text-primary);
+  padding: 0.7rem 1rem;
+  border-radius: 10px;
+  margin-bottom: 1rem;
+  font-size: 0.88rem;
+}
+
+.errorDismissBtn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 46, 147, 0.45);
+  color: var(--neon-pink);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.errorDismissBtn:hover {
+  background: rgba(255, 46, 147, 0.25);
+}
+
 /* HEADER */
 .header {
   display: flex;
@@ -1060,6 +1096,15 @@
 .missingWarning {
   font-size: 0.8rem;
   color: var(--lcars-orange);
+}
+
+.estimateNote {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
 }
 
 .splitFilterBtns {
