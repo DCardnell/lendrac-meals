@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseAllowedGroups, evaluateHouseholdAuth } from './auth'
+import { parseAllowedGroups, evaluateHouseholdAuth } from './auth-core'
 
 describe('parseAllowedGroups', () => {
   it('defaults to family and admins when unset or blank', () => {
