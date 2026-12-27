@@ -217,6 +217,85 @@ describe('calculateUKBasketOptimization', () => {
     assert.equal(tescoWithout.loyaltySavings, 0)
     assert.equal(withoutCards.bestSingleStore?.storeId, 'lidl')
   })
+
+  it('does not emit spurious £0 2-shop splits on tied manual items', () => {
+    const manualOne = makeItem(
+      'manual-1',
+      'Birthday Cake',
+      {},
+      { storePricesJson: null }
+    )
+    const manualTwo = makeItem(
+      'manual-2',
+      'Tin Foil',
+      {},
+      { storePricesJson: null }
+    )
+
+    const allTied = calculateUKBasketOptimization([manualOne, manualTwo], {
+      ...DEFAULT_LOYALTY,
+      activeSupermarkets: ['aldi', 'tesco'],
+    })
+    assert.equal(allTied.bestSplitCombo, null)
+    assert.deepEqual(allTied.allSplitCombos, [])
+
+    const cheaperAtAldi = makeItem('item-pasta', 'Pasta', {
+      aldi: { base: 0.75, stocked: true },
+      tesco: { base: 1.25, stocked: true },
+    })
+    const oneCheaperPlusManual = calculateUKBasketOptimization([cheaperAtAldi, manualOne], {
+      ...DEFAULT_LOYALTY,
+      activeSupermarkets: ['aldi', 'tesco'],
+    })
+    assert.equal(oneCheaperPlusManual.bestSplitCombo, null)
+  })
+
+  it('treats missing store entries in partial storePricesJson as unstocked rather than £2.00 fallback', () => {
+    const partialItem = makeItem('item-partial', 'Partial Store Product', {
+      aldi: { base: 1.5, stocked: true },
+    })
+
+    const result = calculateUKBasketOptimization([partialItem], {
+      ...DEFAULT_LOYALTY,
+      activeSupermarkets: ['aldi', 'tesco'],
+    })
+
+    const aldi = result.singleStoreRankings.find((r) => r.storeId === 'aldi')
+    const tesco = result.singleStoreRankings.find((r) => r.storeId === 'tesco')
+    assertDefined(aldi)
+    assertDefined(tesco)
+    assert.equal(aldi.missingItemCount, 0)
+    assert.equal(aldi.totalCost, 1.5)
+    assert.equal(tesco.missingItemCount, 1)
+    assert.equal(tesco.totalCost, 0)
+    assert.deepEqual(tesco.missingItemNames, ['Partial Store Product'])
+  })
+
+  it('flags requiredForFullCoverage when no single store stocks all items', () => {
+    const aldiOnly = makeItem('item-aldi-only', 'Aldi Special', {
+      aldi: { base: 2.0, stocked: true },
+      tesco: { base: 0, stocked: false },
+    })
+    const tescoOnly = makeItem('item-tesco-only', 'Tesco Special', {
+      aldi: { base: 0, stocked: false },
+      tesco: { base: 3.0, stocked: true },
+    })
+
+    const result = calculateUKBasketOptimization([aldiOnly, tescoOnly], {
+      ...DEFAULT_LOYALTY,
+      activeSupermarkets: ['aldi', 'tesco'],
+      splitShopMinSavingsGbp: 0.5,
+    })
+
+    assertDefined(result.bestSingleStore)
+    assert.equal(result.bestSingleStore.missingItemCount, 1)
+    assertDefined(result.bestSplitCombo)
+    assert.equal(result.bestSplitCombo.missingItemCount, 0)
+    assert.equal(result.bestSplitCombo.requiredForFullCoverage, true)
+    assert.equal(result.bestSplitCombo.savingsVsBestSingle, 0)
+    assert.equal(result.bestSplitCombo.isWorthSecondStop, false)
+    assert.equal(result.bestSplitCombo.combinedTotal, 5.0)
+  })
 })
 
 describe('UK catalog and meal seed integrity', () => {

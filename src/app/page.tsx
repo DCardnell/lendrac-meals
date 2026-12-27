@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma'
 import { ensureDatabaseSeeded } from '@/lib/seed-runner'
+import { requireHouseholdAuth } from '@/lib/auth'
 import {
   MealsPlannerApp,
   ClientMeal,
@@ -9,11 +10,73 @@ import {
   ClientSettings,
   ClientProductOption,
 } from '@/components/MealsPlannerApp'
-import { SupermarketId } from '@/lib/uk-catalog'
+import { SupermarketId, UK_SUPERMARKETS } from '@/lib/uk-catalog'
 
 export const dynamic = 'force-dynamic'
 
+const VALID_SUPERMARKET_IDS = new Set<SupermarketId>(UK_SUPERMARKETS.map((s) => s.id))
+
 export default async function HomePage() {
+  const auth = requireHouseholdAuth()
+  if (!auth.authorized) {
+    return (
+      <main
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '1.5rem',
+        }}
+      >
+        <section
+          role="alert"
+          style={{
+            maxWidth: '480px',
+            width: '100%',
+            background: 'var(--bg-card)',
+            border: '1px solid var(--neon-pink)',
+            borderLeft: '4px solid var(--lcars-orange)',
+            borderRadius: '14px',
+            padding: '1.75rem',
+            boxShadow: '0 12px 36px rgba(0, 0, 0, 0.45)',
+          }}
+        >
+          <p
+            style={{
+              fontFamily: 'var(--font-mono)',
+              fontSize: '0.78rem',
+              color: 'var(--lcars-orange)',
+              letterSpacing: '1.5px',
+              marginBottom: '0.5rem',
+            }}
+          >
+            SYS-OPS // AUTHORIZATION REQUIRED
+          </p>
+          <h1
+            style={{
+              fontSize: '1.45rem',
+              color: 'var(--neon-pink)',
+              marginBottom: '0.75rem',
+            }}
+          >
+            Access Restricted
+          </h1>
+          <p
+            style={{
+              color: 'var(--text-secondary)',
+              fontSize: '0.95rem',
+              lineHeight: 1.55,
+            }}
+          >
+            {auth.error ||
+              'Household meal planning requires an authenticated session in an authorized household group.'}
+          </p>
+        </section>
+      </main>
+    )
+  }
+
   await ensureDatabaseSeeded()
 
   const [mealsRaw, membersRaw, staplesRaw, shoppingRaw, settingsRaw, productsRaw] =
@@ -49,7 +112,10 @@ export default async function HomePage() {
   const initialMeals: ClientMeal[] = mealsRaw.map((m) => {
     let tags: string[] = []
     try {
-      tags = JSON.parse(m.tags)
+      const parsed = JSON.parse(m.tags)
+      if (Array.isArray(parsed)) {
+        tags = parsed.filter((t): t is string => typeof t === 'string')
+      }
     } catch {
       tags = []
     }
@@ -133,7 +199,15 @@ export default async function HomePage() {
   ]
   if (settingsRaw?.activeSupermarkets) {
     try {
-      activeSupermarkets = JSON.parse(settingsRaw.activeSupermarkets)
+      const parsed = JSON.parse(settingsRaw.activeSupermarkets)
+      if (Array.isArray(parsed)) {
+        const validIds = parsed.filter((id): id is SupermarketId =>
+          typeof id === 'string' && VALID_SUPERMARKET_IDS.has(id as SupermarketId)
+        )
+        if (validIds.length > 0) {
+          activeSupermarkets = validIds
+        }
+      }
     } catch {
       // keep default
     }

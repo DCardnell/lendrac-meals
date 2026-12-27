@@ -52,6 +52,7 @@ export interface SplitStoreResult {
   combinedTotal: number
   savingsVsBestSingle: number
   isWorthSecondStop: boolean
+  requiredForFullCoverage: boolean
   missingItemCount: number
   missingItemNames: string[]
   storeAItems: {
@@ -84,17 +85,21 @@ export interface BasketComparisonSummary {
 }
 
 function getEffectiveStorePrice(
-  prices: StorePriceMap | null,
+  prices: Partial<StorePriceMap> | null,
   storeId: SupermarketId,
   settings: LoyaltySettingsInput
 ): { price: number; basePrice: number; usedLoyalty: boolean; stocked: boolean } {
-  if (!prices || !prices[storeId]) {
+  if (!prices) {
     // Fallback estimate for custom manual items without a canonical product
     const defaultManual = 2.0
     return { price: defaultManual, basePrice: defaultManual, usedLoyalty: false, stocked: true }
   }
 
   const entry = prices[storeId]
+  if (!entry) {
+    return { price: 0, basePrice: 0, usedLoyalty: false, stocked: false }
+  }
+
   const stocked = entry.stocked !== false
   if (!stocked) {
     return { price: 0, basePrice: 0, usedLoyalty: false, stocked: false }
@@ -133,10 +138,13 @@ export function calculateUKBasketOptimization(
 
   // Parse store prices once per item
   const parsedItems = activeItems.map((item) => {
-    let priceMap: StorePriceMap | null = null
+    let priceMap: Partial<StorePriceMap> | null = null
     if (item.storePricesJson) {
       try {
-        priceMap = JSON.parse(item.storePricesJson) as StorePriceMap
+        const parsed = JSON.parse(item.storePricesJson)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          priceMap = parsed as Partial<StorePriceMap>
+        }
       } catch {
         priceMap = null
       }
@@ -223,6 +231,7 @@ export function calculateUKBasketOptimization(
       const missingItemNames: string[] = []
       const storeAItems: SplitStoreResult['storeAItems'] = []
       const storeBItems: SplitStoreResult['storeBItems'] = []
+      const tiedItems: { item: BasketItemInput; cost: number }[] = []
 
       for (const { item, priceMap } of parsedItems) {
         const evalA = getEffectiveStorePrice(priceMap, storeA.id, settings)
@@ -260,7 +269,7 @@ export function calculateUKBasketOptimization(
             lineTotal: costA,
             savedVsOther: 0,
           })
-        } else if (costA <= costB) {
+        } else if (costA < costB) {
           combinedTotal += costA
           storeAItems.push({
             itemId: item.id,
@@ -271,7 +280,7 @@ export function calculateUKBasketOptimization(
             lineTotal: costA,
             savedVsOther: Math.round((costB - costA) * 100) / 100,
           })
-        } else {
+        } else if (costB < costA) {
           combinedTotal += costB
           storeBItems.push({
             itemId: item.id,
@@ -283,17 +292,50 @@ export function calculateUKBasketOptimization(
             savedVsOther: Math.round((costA - costB) * 100) / 100,
             reason: 'cheaper',
           })
+        } else {
+          tiedItems.push({ item, cost: costA })
+        }
+      }
+
+      const hadNonTiedItems = storeAItems.length > 0 || storeBItems.length > 0
+      const assignTiedToA = storeAItems.length >= storeBItems.length
+
+      for (const { item, cost } of tiedItems) {
+        combinedTotal += cost
+        if (assignTiedToA) {
+          storeAItems.push({
+            itemId: item.id,
+            name: item.name,
+            aisle: item.aisle,
+            packs: item.packsNeeded,
+            unitLabel: item.unitLabel,
+            lineTotal: cost,
+            savedVsOther: 0,
+          })
+        } else {
+          storeBItems.push({
+            itemId: item.id,
+            name: item.name,
+            aisle: item.aisle,
+            packs: item.packsNeeded,
+            unitLabel: item.unitLabel,
+            lineTotal: cost,
+            savedVsOther: 0,
+            reason: 'cheaper',
+          })
         }
       }
 
       combinedTotal = Math.round(combinedTotal * 100) / 100
       const missingItemCount = missingItemNames.length
+      const requiredForFullCoverage =
+        missingItemCount === 0 && bestCompleteSingleStore === null
       const isComparable = missingItemCount === 0 && bestCompleteSingleStore !== null
       const savingsVsBestSingle = isComparable
         ? Math.max(0, Math.round((bestCompleteSingleStore.totalCost - combinedTotal) * 100) / 100)
         : 0
 
-      if (storeAItems.length > 0 && storeBItems.length > 0) {
+      if (hadNonTiedItems && storeAItems.length > 0 && storeBItems.length > 0) {
         splitCombos.push({
           storeA: storeA.id,
           storeAName: storeA.name,
@@ -305,6 +347,7 @@ export function calculateUKBasketOptimization(
           savingsVsBestSingle,
           isWorthSecondStop:
             isComparable && savingsVsBestSingle >= settings.splitShopMinSavingsGbp,
+          requiredForFullCoverage,
           missingItemCount,
           missingItemNames,
           storeAItems,

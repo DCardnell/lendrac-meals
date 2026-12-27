@@ -5,11 +5,13 @@ import styles from './MealsPlannerApp.module.css'
 import {
   UK_SUPERMARKETS,
   SupermarketId,
+  AISLE_ORDER,
 } from '@/lib/uk-catalog'
 import {
   calculateUKBasketOptimization,
 } from '@/lib/price-optimizer'
 import {
+  ActionResult,
   getOrCreateMember,
   castMealVote,
   clearMemberVote,
@@ -131,15 +133,6 @@ interface Props {
 }
 
 const DAYS_OF_WEEK = ['Any', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const AISLE_ORDER = [
-  'Produce',
-  'Meat & Fish',
-  'Dairy & Chilled',
-  'Bakery',
-  'Tins & Dry Goods',
-  'Frozen',
-  'Household & Breakfast',
-]
 
 export function MealsPlannerApp({
   initialMeals,
@@ -153,12 +146,19 @@ export function MealsPlannerApp({
   const [isPending, startTransition] = useTransition()
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const runAction = (action: () => Promise<unknown>, onSuccess?: () => void) => {
+  const runAction = <T,>(
+    action: () => Promise<ActionResult<T>>,
+    onSuccess?: (data?: T) => void
+  ) => {
     setActionError(null)
     startTransition(async () => {
       try {
-        await action()
-        onSuccess?.()
+        const result = await action()
+        if (!result || result.ok === false) {
+          setActionError(result?.error || 'Something went wrong while saving. Please try again.')
+          return
+        }
+        onSuccess?.(result.data)
       } catch (err) {
         const message =
           err instanceof Error && err.message
@@ -1226,7 +1226,11 @@ export function MealsPlannerApp({
                         disabled={isPending}
                         onClick={() =>
                           runAction(() =>
-                            updateStapleStatus(staple.id, staple.status, staple.quantityPacks + 1)
+                            updateStapleStatus(
+                              staple.id,
+                              staple.status,
+                              Math.min(99, staple.quantityPacks + 1)
+                            )
                           )
                         }
                       >
@@ -1456,6 +1460,15 @@ export function MealsPlannerApp({
                         ⚠️ {basketComparison.bestSplitCombo.missingItemCount} item(s) not stocked at
                         either store ({basketComparison.bestSplitCombo.missingItemNames.join(', ')}) —
                         excluded from total.
+                      </p>
+                    ) : basketComparison.bestSplitCombo.requiredForFullCoverage ? (
+                      <p className={styles.winnerNote}>
+                        Required for full stock coverage (no single store stocks all{' '}
+                        {basketComparison.activeItemCount} items) —{' '}
+                        {basketComparison.bestSplitCombo.storeAItems.length} items at{' '}
+                        {basketComparison.bestSplitCombo.storeAName} ·{' '}
+                        {basketComparison.bestSplitCombo.storeBItems.length} items at{' '}
+                        {basketComparison.bestSplitCombo.storeBName}.
                       </p>
                     ) : (
                       <p className={styles.winnerNote}>
