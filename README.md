@@ -8,8 +8,9 @@ Built with Next.js 14 (App Router, Server Actions, standalone Docker output), Pr
 
 ## Key Capabilities
 
-1. **Mobile-First Household Voting (No Login Required)**
-   - Family members open `meals.lendrac-labs.net` on their phones, type or tap their name once (persisted in `localStorage`), and vote on meals using large touch-friendly swipe cards or list view:
+1. **Mobile-First Household Voting (Authelia ForwardAuth + `family` RBAC)**
+   - Protected behind Authelia ForwardAuth (`Remote-User` + `Remote-Groups` membership matching `ALLOWED_GROUPS`, defaulting to `family,admins`, with optional LAN-only `ALLOW_LAN_UNAUTHENTICATED=true` fallback refused whenever Cloudflare headers are present).
+   - Authorized family members open `meals.lendrac-labs.net` on their phones, type or tap their household profile name once (persisted in `localStorage`), and vote on meals using large touch-friendly swipe cards or list view:
      - ✅ **Yes (`YES`)** — Want this meal this week (+2 score)
      - ⏳ **Not This Week (`NOT_THIS_WEEK`)** — Like the meal in general, save for a future week (+0.5 score)
      - ❌ **No (`NO`)** — Do not want (-2 score)

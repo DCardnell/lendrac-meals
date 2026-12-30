@@ -28,6 +28,18 @@ export const UK_SUPERMARKETS: SupermarketInfo[] = [
   { id: 'waitrose', name: 'Waitrose', shortName: 'WAITR', color: '#5c8018', isDiscounter: false },
 ]
 
+export const AISLE_ORDER = [
+  'Produce',
+  'Meat & Fish',
+  'Dairy & Chilled',
+  'Bakery',
+  'Tins & Dry Goods',
+  'Frozen',
+  'Household & Breakfast',
+] as const
+
+export type AisleName = (typeof AISLE_ORDER)[number]
+
 export interface StorePriceEntry {
   base: number
   loyalty?: number
